@@ -124,11 +124,12 @@ export default function RouteMap({ points, route, onMapError }) {
 
     points.forEach((point, index) => {
       const isStart = index === 0;
-      const isFinish = index === points.length - 1 && index > 0 && point.id === points[0].id;
-      if (isFinish) return;
+      const returnsToStart = index === points.length - 1 && index > 0 && point.id === points[0].id;
+      if (returnsToStart) return;
+      const isFinish = Boolean(point.isEnd);
       const element = document.createElement('div');
-      element.className = `map-marker ${isStart ? 'map-marker-start' : ''}`;
-      element.textContent = isStart ? 'S' : String(index);
+      element.className = `map-marker${isStart ? ' map-marker-start' : ''}${isFinish ? ' map-marker-finish' : ''}`;
+      element.textContent = isStart ? 'S' : isFinish ? 'F' : String(index);
       const onClick = () => {
         popupMarker?.destroy();
         const popupElement = document.createElement('div');

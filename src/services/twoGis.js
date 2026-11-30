@@ -120,9 +120,9 @@ export async function geocodeAddress(address) {
   return { exact: false, candidates };
 }
 
-export async function resolveStartLocation(location) {
+export async function resolveStartLocation(location, coordinateLabel = 'Текущее местоположение') {
   const coordinates = parseCoordinates(location);
-  if (coordinates) return { label: 'Текущее местоположение', coordinates, exact: true };
+  if (coordinates) return { label: coordinateLabel, coordinates, exact: true };
   const result = await geocodeAddress(location);
   if (result.exact) return result;
   return { ...result, label: location };
@@ -156,27 +156,40 @@ async function waitForTsp(taskId) {
   throw new TwoGisError('Оптимизация занимает слишком много времени. Попробуйте повторить запрос.');
 }
 
-export async function optimizeRoute(start, stops) {
+export async function optimizeRoute(start, stops, end = null) {
   const key = getApiKey();
   const depotId = 'routeup-start';
-  const body = {
-    depots: [{
-      id: depotId,
-      point: { lon: start.coordinates[0], lat: start.coordinates[1], type: 'stop' },
+  const endDepotId = 'routeup-end';
+  const depots = [{
+    id: depotId,
+    point: { lon: start.coordinates[0], lat: start.coordinates[1], type: 'stop' },
+    service_duration_s: 0,
+    time_window: {
+      time_window: DEPOT_TIME_WINDOW,       // "08:00-20:00"
+      hard_time_window: DEPOT_TIME_WINDOW,  // "08:00-20:00"
+    },
+  }];
+  if (end) {
+    depots.push({
+      id: endDepotId,
+      point: { lon: end.coordinates[0], lat: end.coordinates[1], type: 'stop' },
       service_duration_s: 0,
-      time_window: {
-        time_window: DEPOT_TIME_WINDOW,       // "08:00-20:00"
-        hard_time_window: DEPOT_TIME_WINDOW,  // "08:00-20:00"
-      },
-    }],
+      time_window: { ...depots[0].time_window },
+    });
+  }
+
+  const agent = {
+    id: 'routeup-driver',
+    start_at: depotId,
+    capacity: { weight_kg: 1000 },
+    cost: { fixed: 0, hour: 0, km: 0 },
+  };
+  if (end) agent.finish_at = endDepotId;
+
+  const body = {
+    depots,
     waypoints: stops.map((stop) => tspPoint(stop.id, stop.coordinates, depotId)),
-    agents: [{
-      id: 'routeup-driver',
-      start_at: depotId,
-      finish_at: depotId,
-      capacity: { weight_kg: 1000 },
-      cost: { fixed: 0, hour: 0, km: 0 },
-    }],
+    agents: [agent],
     options: { routing_type: 'driving', route_type: 'jam', need_altitudes: false },
   };
 

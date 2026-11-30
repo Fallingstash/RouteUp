@@ -18,6 +18,7 @@ const GEOLOCATION_COOLDOWN_MS = 5000;
 export default function App() {
   const [addresses, setAddresses] = useState('');
   const [startLocation, setStartLocation] = useState('');
+  const [endLocation, setEndLocation] = useState('');
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(-1);
   const [error, setError] = useState('');
@@ -110,6 +111,9 @@ export default function App() {
           throw geocodeError;
         }
       }
+      const end = endLocation.trim()
+        ? await resolveStartLocation(endLocation.trim(), 'Конечная точка')
+        : null;
 
       const startItem = {
         id: 'start',
@@ -120,7 +124,16 @@ export default function App() {
         originalIndex: -1,
         isStart: true,
       };
-      const items = [startItem, ...stops];
+      const endItem = end && {
+        id: 'end',
+        label: end.exact ? end.label : endLocation.trim(),
+        candidates: end.exact ? undefined : end.candidates,
+        selectedId: end.exact ? end.id : '',
+        coordinates: end.exact ? end.coordinates : undefined,
+        originalIndex: lines.length,
+        isEnd: true,
+      };
+      const items = [startItem, ...stops, ...(endItem ? [endItem] : [])];
       if (items.some((item) => item.candidates)) {
         setReview(items);
         setStep(-1);
@@ -140,13 +153,14 @@ export default function App() {
     setError('');
     try {
       const start = items.find((item) => item.isStart);
-      const stops = items.filter((item) => !item.isStart);
+      const end = items.find((item) => item.isEnd);
+      const stops = items.filter((item) => !item.isStart && !item.isEnd);
       debugRouteOrder('Исходный порядок точек для TSP', items);
       setStep(1);
-      const orderedStops = await optimizeRoute(start, stops);
-      const orderedPoints = [start, ...orderedStops];
+      const orderedStops = await optimizeRoute(start, stops, end);
+      const orderedPoints = [start, ...orderedStops, ...(end ? [end] : [])];
       debugRouteOrder('Порядок, полученный от TSP', orderedPoints);
-      const routingPoints = [...orderedPoints, start];
+      const routingPoints = orderedPoints;
       debugRouteOrder('Порядок точек, переданный в Routing', routingPoints);
       setStep(2);
       const drivingRoute = await buildDrivingRoute(routingPoints);
@@ -212,6 +226,8 @@ export default function App() {
         setAddresses={setAddresses}
         startLocation={startLocation}
         setStartLocation={setStartLocation}
+        endLocation={endLocation}
+        setEndLocation={setEndLocation}
         onSubmit={handleSubmit}
         isBusy={busy}
         errorLine={errorLine}
@@ -259,7 +275,13 @@ export default function App() {
       <section className="map-section">
         <div className="section-heading">
           <div><p className="eyebrow">НАВИГАЦИЯ</p><h2>Карта маршрута</h2></div>
-          {routePoints.length > 0 && <span className="map-badge">{Math.max(0, routePoints.length - 2)} остановок</span>}
+          {routePoints.length > 0 && (
+            <span className="map-badge">
+              {routePoints.filter((point, index) => (
+                index > 0 && !point.isEnd && point.id !== routePoints[0].id
+              )).length} остановок
+            </span>
+          )}
         </div>
         <RouteMap points={routePoints} route={route} onMapError={onMapError} />
         {mapError && <p className="map-warning">{mapError} Проверьте ключ MapGL и доступ к картам.</p>}

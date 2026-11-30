@@ -29,19 +29,26 @@ export default function RouteList({ points, route }) {
         )}
       </div>
       <ol className="stop-list">
-        {points.map((point, index) => (
-          <li
-            className={index === 0 ? 'stop-item stop-start' : index === points.length - 1 && point.id === points[0].id ? 'stop-item stop-finish' : 'stop-item'}
-            key={`${point.id}-${index}`}
-          >
-            <span className="stop-number">{index === 0 ? 'S' : index === points.length - 1 && point.id === points[0].id ? 'F' : index}</span>
-            <div className="stop-copy">
-              <strong>{index === 0 ? 'Старт' : index === points.length - 1 && point.id === points[0].id ? 'Финиш · возврат к старту' : point.label}</strong>
-              {(index === 0 || index === points.length - 1 && point.id === points[0].id) && <span>{point.label}</span>}
-              <small>{point.coordinates[0].toFixed(6)}, {point.coordinates[1].toFixed(6)}</small>
-            </div>
-          </li>
-        ))}
+        {points.map((point, index) => {
+          const isStart = index === 0;
+          const returnsToStart = index === points.length - 1 && point.id === points[0].id;
+          const isFinish = Boolean(point.isEnd || returnsToStart);
+          return (
+            <li
+              className={`stop-item${isStart ? ' stop-start' : ''}${isFinish ? ' stop-finish' : ''}`}
+              key={`${point.id}-${index}`}
+            >
+              <span className="stop-number">{isStart ? 'S' : isFinish ? 'F' : index}</span>
+              <div className="stop-copy">
+                <strong>
+                  {isStart ? 'Старт' : returnsToStart ? 'Финиш · возврат к старту' : point.isEnd ? 'Финиш' : point.label}
+                </strong>
+                {(isStart || isFinish) && <span>{point.label}</span>}
+                <small>{point.coordinates[0].toFixed(6)}, {point.coordinates[1].toFixed(6)}</small>
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

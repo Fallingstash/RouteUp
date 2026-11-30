@@ -5,6 +5,8 @@ export default function AddressForm({
   setAddresses,
   startLocation,
   setStartLocation,
+  endLocation,
+  setEndLocation,
   onSubmit,
   isBusy,
   errorLine,
@@ -79,6 +81,20 @@ export default function AddressForm({
           <span aria-hidden="true">⌖</span> {geolocating ? 'Определяем…' : geolocationCooldownSeconds > 0 ? `Подождите ${geolocationCooldownSeconds} с` : 'Определить геолокацию'}
         </button>
       </div>
+      <label className="field-label end-label" htmlFor="end-location">Конечная точка <span>опционально</span></label>
+      <p className="field-hint">Если не указана, маршрут завершится на последней точке.</p>
+      <input
+        id="end-location"
+        className="text-input"
+        placeholder="Адрес или координаты, либо оставьте пустым"
+        value={endLocation}
+        onChange={(event) => {
+          setEndLocation(event.target.value);
+          setFormError('');
+          onInputChange();
+        }}
+        disabled={isBusy}
+      />
       {formError && <p className="inline-error">{formError}</p>}
 
       {review && (
