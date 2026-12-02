@@ -1,4 +1,5 @@
 function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—';
   const totalMinutes = Math.round(seconds / 60);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
@@ -7,8 +8,10 @@ function formatDuration(seconds) {
 }
 
 function formatDistance(meters) {
-  if (meters < 1000) return `${Math.round(meters)} м`;
-  return `${(meters / 1000).toFixed(1).replace('.', ',')} км`;
+  if (!Number.isFinite(meters) || meters < 0) return '—';
+  const roundedMeters = Math.round(meters);
+  if (roundedMeters < 1000) return `${roundedMeters} м`;
+  return `${(roundedMeters / 1000).toFixed(1).replace('.', ',')} км`;
 }
 
 export default function RouteList({ points, route }) {

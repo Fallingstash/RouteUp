@@ -1,4 +1,5 @@
 const GEOCODER_URL = 'https://catalog.api.2gis.com/3.0/items/geocode';
+const SUGGEST_URL = 'https://catalog.api.2gis.com/3.0/suggests';
 const ROUTING_URL = 'https://routing.api.2gis.com/routing/7.0.0/global';
 const TSP_URL = 'https://routing.api.2gis.com/logistics/vrp/2.0';
 
@@ -61,12 +62,59 @@ export function parseCoordinates(value) {
   const match = value.trim().match(/^(-?\d+(?:[.,]\d+)?)\s*,\s*(-?\d+(?:[.,]\d+)?)$/);
   if (!match) return null;
 
-  const lon = Number(match[1].replace(',', '.'));
-  const lat = Number(match[2].replace(',', '.'));
-  if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
-    throw new TwoGisError('Координаты должны быть в формате «долгота, широта», например 30.31, 59.94.', 'validation');
+  const first = Number(match[1].replace(',', '.'));
+  const second = Number(match[2].replace(',', '.'));
+  if (!Number.isFinite(first) || !Number.isFinite(second)) {
+    throw new TwoGisError('Введите координаты в формате «широта, долгота», например 59.85, 30.30.', 'validation');
   }
-  return [lon, lat];
+  if (Math.abs(first) > 180 || Math.abs(second) > 180) {
+    throw new TwoGisError('Координаты должны быть в диапазоне широты от -90 до 90 и долготы от -180 до 180.', 'validation');
+  }
+
+  const [latitude, longitude] = Math.abs(first) > 90
+    ? [second, first]
+    : [first, second];
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    throw new TwoGisError('Координаты должны быть в диапазоне широты от -90 до 90 и долготы от -180 до 180.', 'validation');
+  }
+  return [longitude, latitude];
+}
+
+export async function suggestCities(query) {
+  const search = query.trim();
+  if (search.length < 2) return [];
+
+  const url = new URL(SUGGEST_URL);
+  url.searchParams.set('q', search);
+  url.searchParams.set('key', getApiKey());
+  url.searchParams.set('locale', 'ru_RU');
+  url.searchParams.set('suggest_type', 'city_selector');
+  url.searchParams.set('type', 'adm_div.city');
+  url.searchParams.set('fields', 'items.point,items.full_address_name,items.full_name,items.name,items.region_id,items.type');
+  url.searchParams.set('page_size', '6');
+
+  const data = await requestJson(url);
+  return (data?.result?.items || []).flatMap((item) => {
+    const lon = Number(item?.point?.lon ?? item?.geometry?.centroid?.lon);
+    const lat = Number(item?.point?.lat ?? item?.geometry?.centroid?.lat);
+    const id = item?.id;
+    const label = item?.name || item?.full_address_name || item?.full_name;
+    if (
+      id === undefined
+      || !label
+      || !Number.isFinite(lon)
+      || !Number.isFinite(lat)
+      || Math.abs(lon) > 180
+      || Math.abs(lat) > 90
+    ) return [];
+
+    return [{
+      id: String(id),
+      label,
+      center: [lon, lat],
+      regionId: item.region_id ? String(item.region_id) : '',
+    }];
+  });
 }
 
 function pointFromItem(item) {
@@ -78,7 +126,7 @@ function pointFromItem(item) {
 
 function isExactResult(item) {
   const precision = String(item?.precision || item?.search_attributes?.precision || '').toLowerCase();
-  if (precision) return precision === 'exact';
+  if (precision) return precision === 'exact' || precision === 'building';
   return item?.type === 'building';
 }
 
@@ -87,19 +135,46 @@ function candidateFromItem(item) {
   if (!coordinates) return null;
   return {
     id: item.id || `${coordinates[0]}-${coordinates[1]}`,
-    label: item.full_name || item.address_name || item.name || 'Найденный адрес',
+    label: item.full_address_name || item.full_name || item.address_name || item.name || 'Найденный адрес',
     coordinates,
     type: item.type || '',
   };
 }
 
-export async function geocodeAddress(address) {
+function getAddressContext(address, city) {
+  const streetIndex = address.search(/(?:^|[\s,])(?:ул(?:ица)?|пр(?:оспект)?|пр-т|шоссе|наб(?:ережная)?|пер(?:еулок)?|пл(?:ощадь)?)\.?/i);
+  const explicitContext = streetIndex > 0
+    ? address.slice(0, streetIndex).split(/[;,]/)[0].trim()
+    : '';
+  const context = explicitContext || city.trim();
+  return context.replace(/^(?:г(?:ород)?|пгт|пос(?:ёлок)?|д(?:еревня)?|с(?:ело)?)\.?\s+/i, '').trim();
+}
+
+function hasAddressContext(item, context) {
+  if (!context) return true;
+  const address = [
+    item?.full_address_name,
+    item?.full_name,
+    item?.address_name,
+    item?.name,
+    ...(Array.isArray(item?.address) ? item.address.map((part) => part?.name || part?.value || '') : []),
+  ].filter(Boolean).join(' ').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+  const normalizedContext = context.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+  const escapedContext = normalizedContext.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapedContext}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(address);
+}
+
+export async function geocodeAddress(address, city = '', citySelection = null) {
   const url = new URL(GEOCODER_URL);
-  url.searchParams.set('q', address);
+  url.searchParams.set('q', city.trim() ? `${city.trim()}, ${address}` : address);
   url.searchParams.set('key', getApiKey());
   url.searchParams.set('locale', 'ru_RU');
-  url.searchParams.set('fields', 'items.point,items.full_address_name,items.address,items.geometry.centroid');
+  url.searchParams.set('fields', 'items.point,items.full_address_name,items.full_name,items.address_name,items.name,items.address,items.geometry.centroid,items.type,items.search_attributes');
   url.searchParams.set('page_size', '5');
+  if (Array.isArray(citySelection?.center) && citySelection.center.length === 2) {
+    url.searchParams.set('point', citySelection.center.join(','));
+    url.searchParams.set('radius', '50000');
+  }
 
   const data = await requestJson(url);
   const items = data?.result?.items || [];
@@ -111,7 +186,8 @@ export async function geocodeAddress(address) {
     throw new TwoGisError(`Для адреса не удалось определить координаты: ${address}`, 'not-found');
   }
 
-  const exact = items.find(isExactResult);
+  const context = getAddressContext(address, city);
+  const exact = items.find((item) => isExactResult(item) && hasAddressContext(item, context));
   if (exact) {
     const candidate = candidateFromItem(exact);
     return { ...candidate, exact: true };
@@ -120,10 +196,15 @@ export async function geocodeAddress(address) {
   return { exact: false, candidates };
 }
 
-export async function resolveStartLocation(location, coordinateLabel = 'Текущее местоположение') {
+export async function resolveStartLocation(
+  location,
+  coordinateLabel = 'Текущее местоположение',
+  city = '',
+  citySelection = null,
+) {
   const coordinates = parseCoordinates(location);
   if (coordinates) return { label: coordinateLabel, coordinates, exact: true };
-  const result = await geocodeAddress(location);
+  const result = await geocodeAddress(location, city, citySelection);
   if (result.exact) return result;
   return { ...result, label: location };
 }
@@ -156,7 +237,7 @@ async function waitForTsp(taskId) {
   throw new TwoGisError('Оптимизация занимает слишком много времени. Попробуйте повторить запрос.');
 }
 
-export async function optimizeRoute(start, stops, end = null) {
+export async function optimizeRoute(start, stops, end = null, mode = 'fastest') {
   const key = getApiKey();
   const depotId = 'routeup-start';
   const endDepotId = 'routeup-end';
@@ -190,7 +271,11 @@ export async function optimizeRoute(start, stops, end = null) {
     depots,
     waypoints: stops.map((stop) => tspPoint(stop.id, stop.coordinates, depotId)),
     agents: [agent],
-    options: { routing_type: 'driving', route_type: 'jam', need_altitudes: false },
+    options: {
+      routing_type: 'driving',
+      route_type: mode === 'shortest' ? 'shortest' : 'jam',
+      need_altitudes: false,
+    },
   };
 
   const createUrl = new URL(`${TSP_URL}/create`);
@@ -252,7 +337,32 @@ function getGeometryLines(route) {
   return lines;
 }
 
-export async function buildDrivingRoute(points) {
+function getRouteMetric(route, metric, totalKey, fallbackKey) {
+  for (const key of [totalKey, fallbackKey]) {
+    const value = route?.[key];
+    if (value !== undefined && value !== null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0) {
+      return Number(value);
+    }
+  }
+
+  const paths = [
+    route.begin_pedestrian_path,
+    ...Object.values(route.maneuvers || {}).map((maneuver) => maneuver?.outcoming_path),
+    route.end_pedestrian_path,
+  ];
+  const segmentValues = paths
+    .map((path) => path?.[metric])
+    .filter((value) => value !== undefined && value !== null && value !== '')
+    .map(Number)
+    .filter((value) => Number.isFinite(value) && value >= 0);
+
+  if (!segmentValues.length) {
+    throw new TwoGisError('В ответе 2ГИС нет данных о расстоянии и времени маршрута.');
+  }
+  return segmentValues.reduce((sum, value) => sum + value, 0);
+}
+
+export async function buildDrivingRoute(points, mode = 'fastest') {
   const url = new URL(ROUTING_URL);
   url.searchParams.set('key', getApiKey());
   const body = {
@@ -263,7 +373,7 @@ export async function buildDrivingRoute(points) {
       start: index === 0,
     })),
     transport: 'driving',
-    route_mode: 'fastest',
+    route_mode: mode === 'shortest' ? 'shortest' : 'fastest',
     traffic_mode: 'jam',
     output: 'detailed',
     locale: 'ru',
@@ -289,10 +399,7 @@ export async function buildDrivingRoute(points) {
     throw new TwoGisError('Маршрут построен, но его линия не пришла от 2ГИС. Попробуйте ещё раз.');
   }
 
-  const maneuvers = Object.values(route.maneuvers || {});
-  const distance = Number(route.total_distance ?? route.distance)
-    || maneuvers.reduce((sum, item) => sum + Number(item.outcoming_path?.distance || 0), 0);
-  const duration = Number(route.total_duration ?? route.duration)
-    || maneuvers.reduce((sum, item) => sum + Number(item.outcoming_path?.duration || 0), 0);
+  const distance = getRouteMetric(route, 'distance', 'total_distance', 'distance');
+  const duration = getRouteMetric(route, 'duration', 'total_duration', 'duration');
   return { coordinates, distance, duration };
 }
