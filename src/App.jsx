@@ -19,6 +19,15 @@ const BUILD_RETRY_DELAY_MS = 2500;
 const GEOLOCATION_COOLDOWN_MS = 5000;
 const ROUTE_HISTORY_KEY = 'routeup-route-history';
 const BUILD_ATTEMPTS_KEY = 'routeup-build-attempts';
+const FORM_DRAFT_KEY = 'routeup-form-draft';
+const DEFAULT_FORM_DRAFT = {
+  addresses: '',
+  startLocation: '',
+  endLocation: '',
+  city: 'Санкт-Петербург',
+  citySelection: null,
+  mode: 'fastest',
+};
 
 function hasResolvedPoints(points) {
   if (!Array.isArray(points) || points.length < 2) return false;
@@ -57,6 +66,24 @@ function hasValidCitySelection(selection) {
     && selection.center.length === 2
     && selection.center.every(Number.isFinite)
   );
+}
+
+function readFormDraft() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(FORM_DRAFT_KEY) || 'null');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return DEFAULT_FORM_DRAFT;
+    return {
+      addresses: typeof saved.addresses === 'string' ? saved.addresses : DEFAULT_FORM_DRAFT.addresses,
+      startLocation: typeof saved.startLocation === 'string' ? saved.startLocation : DEFAULT_FORM_DRAFT.startLocation,
+      endLocation: typeof saved.endLocation === 'string' ? saved.endLocation : DEFAULT_FORM_DRAFT.endLocation,
+      city: typeof saved.city === 'string' ? saved.city : DEFAULT_FORM_DRAFT.city,
+      citySelection: hasValidCitySelection(saved.citySelection) ? saved.citySelection : null,
+      mode: saved.mode === 'shortest' ? 'shortest' : 'fastest',
+    };
+  } catch (error) {
+    console.error('Не удалось восстановить введённые поля формы.', error);
+    return DEFAULT_FORM_DRAFT;
+  }
 }
 
 function hasRouteSnapshot(item) {
@@ -104,18 +131,19 @@ function readBuildAttempts() {
 
 function acceptSingleCandidate(result) {
   if (!result.exact && result.candidates?.length === 1) {
-    return { ...result.candidates[0], exact: true };
+    return { ...result.candidates[0], exact: true, warning: true };
   }
   return result;
 }
 
 export default function App() {
-  const [addresses, setAddresses] = useState('');
-  const [city, setCity] = useState('Санкт-Петербург');
-  const [citySelection, setCitySelection] = useState(null);
-  const [mode, setMode] = useState('fastest');
-  const [startLocation, setStartLocation] = useState('');
-  const [endLocation, setEndLocation] = useState('');
+  const [initialFormDraft] = useState(readFormDraft);
+  const [addresses, setAddresses] = useState(initialFormDraft.addresses);
+  const [city, setCity] = useState(initialFormDraft.city);
+  const [citySelection, setCitySelection] = useState(initialFormDraft.citySelection);
+  const [mode, setMode] = useState(initialFormDraft.mode);
+  const [startLocation, setStartLocation] = useState(initialFormDraft.startLocation);
+  const [endLocation, setEndLocation] = useState(initialFormDraft.endLocation);
   const [history, setHistory] = useState(readRouteHistory);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(-1);
@@ -133,6 +161,24 @@ export default function App() {
   const pendingRouteInput = useRef(null);
 
   const onMapError = useCallback((message) => setMapError(message), []);
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(FORM_DRAFT_KEY, JSON.stringify({
+          addresses,
+          startLocation,
+          endLocation,
+          city,
+          citySelection,
+          mode,
+        }));
+      } catch (error) {
+        console.error('Не удалось сохранить введённые поля формы.', error);
+      }
+    }, 500);
+    return () => window.clearTimeout(timeoutId);
+  }, [addresses, startLocation, endLocation, city, citySelection, mode]);
   const recentBuildAttempts = buildAttempts.filter((timestamp) => timestamp > clock - BUILD_WINDOW_MS && timestamp <= clock);
   const rateLimitUntil = recentBuildAttempts.length >= MAX_BUILDS_PER_WINDOW
     ? recentBuildAttempts[0] + BUILD_WINDOW_MS
@@ -202,6 +248,19 @@ export default function App() {
     );
   }
 
+  function clearForm() {
+    setAddresses(DEFAULT_FORM_DRAFT.addresses);
+    setStartLocation(DEFAULT_FORM_DRAFT.startLocation);
+    setEndLocation(DEFAULT_FORM_DRAFT.endLocation);
+    setCity(DEFAULT_FORM_DRAFT.city);
+    setCitySelection(DEFAULT_FORM_DRAFT.citySelection);
+    setMode(DEFAULT_FORM_DRAFT.mode);
+    setReview(null);
+    setError('');
+    setErrorLine(null);
+    pendingRouteInput.current = null;
+  }
+
   async function handleSubmit(lines, savedInput = null) {
     if (busy || Date.now() < buildCooldownUntil) return;
     const routeInput = savedInput || {
@@ -239,6 +298,7 @@ export default function App() {
             candidates: result.exact ? undefined : result.candidates,
             selectedId: result.exact ? result.id : '',
             coordinates: result.exact ? result.coordinates : undefined,
+            warning: result.warning === true,
             originalIndex: index,
           });
         } catch (geocodeError) {
@@ -266,6 +326,7 @@ export default function App() {
         candidates: start.exact ? undefined : start.candidates,
         selectedId: start.exact ? start.id : '',
         coordinates: start.exact ? start.coordinates : undefined,
+        warning: start.warning === true,
         originalIndex: -1,
         isStart: true,
       };
@@ -275,6 +336,7 @@ export default function App() {
         candidates: end.exact ? undefined : end.candidates,
         selectedId: end.exact ? end.id : '',
         coordinates: end.exact ? end.coordinates : undefined,
+        warning: end.warning === true,
         originalIndex: lines.length,
         isEnd: true,
       };
@@ -334,6 +396,7 @@ export default function App() {
             label: point.label,
             coordinates: [...point.coordinates],
             exact: true,
+            ...(point.warning ? { warning: true } : {}),
             ...(point.isStart ? { isStart: true } : {}),
             ...(point.isEnd ? { isEnd: true } : {}),
           })),
@@ -342,6 +405,7 @@ export default function App() {
             label: point.label,
             coordinates: [...point.coordinates],
             exact: true,
+            ...(point.warning ? { warning: true } : {}),
             ...(point.isStart ? { isStart: true } : {}),
             ...(point.isEnd ? { isEnd: true } : {}),
           })),
@@ -517,6 +581,7 @@ export default function App() {
         review={review}
         onConfirmReview={confirmReview}
         onChooseCandidate={chooseCandidate}
+        onClearForm={clearForm}
         onInputChange={() => {
           if (review) setReview(null);
           pendingRouteInput.current = null;

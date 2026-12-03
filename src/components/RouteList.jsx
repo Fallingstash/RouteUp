@@ -48,6 +48,12 @@ export default function RouteList({ points, route }) {
                 </strong>
                 {(isStart || isFinish) && <span>{point.label}</span>}
                 <small>{point.coordinates[0].toFixed(6)}, {point.coordinates[1].toFixed(6)}</small>
+                {point.warning && (
+                  <span className="stop-warning">
+                    <span aria-hidden="true">!</span>
+                    Подставлено с погрешностью. Проверьте точку
+                  </span>
+                )}
               </div>
             </li>
           );

@@ -83,10 +83,11 @@ export default function AddressForm({
   review,
   onConfirmReview,
   onChooseCandidate,
+  onClearForm,
   onInputChange,
 }) {
   const [formError, setFormError] = useState('');
-  const [recognizing, setRecognizing] = useState(false);
+  const [isOcrProcessing, setIsOcrProcessing] = useState(false);
   const [recognitionStep, setRecognitionStep] = useState('');
   const [citySuggestions, setCitySuggestions] = useState([]);
   const [citySearchError, setCitySearchError] = useState('');
@@ -102,7 +103,7 @@ export default function AddressForm({
 
   useEffect(() => {
     const query = city.trim();
-    if (query.length < 2 || citySelection || isBusy || recognizing) {
+    if (query.length < 2 || citySelection || isBusy || isOcrProcessing) {
       setCitySuggestions([]);
       return undefined;
     }
@@ -127,14 +128,14 @@ export default function AddressForm({
       active = false;
       window.clearTimeout(timeoutId);
     };
-  }, [city, citySelection, isBusy, recognizing]);
+  }, [city, citySelection, isBusy, isOcrProcessing]);
 
   async function handleImageUpload(event) {
     const [file] = event.target.files || [];
     if (!file) return;
 
     setFormError('');
-    setRecognizing(true);
+    setIsOcrProcessing(true);
     try {
       setRecognitionStep('PaddleOCR распознаёт текст…');
       const ocr = await getPaddleOcr();
@@ -189,6 +190,9 @@ export default function AddressForm({
           }),
         });
 
+        if (response.status === 403) {
+          throw new Error('Ошибка доступа к Ollama (403). Убедитесь, что переменная OLLAMA_ORIGINS="*" установлена и Ollama перезапущена.');
+        }
         if (!response.ok) {
           throw new Error(`Ошибка сервера Ollama (HTTP ${response.status}).`);
         }
@@ -240,6 +244,7 @@ export default function AddressForm({
       } else if (
         err.message?.startsWith('Нейросеть') ||
         err.message?.startsWith('Ошибка сервера') ||
+        err.message?.startsWith('Ошибка доступа к Ollama') ||
         err.message?.startsWith('Найдено слишком')
       ) {
         setFormError(err.message);
@@ -247,7 +252,7 @@ export default function AddressForm({
         setFormError('Не удалось распознать фото. Проверьте доступность PaddleOCR и Ollama.');
       }
     } finally {
-      setRecognizing(false);
+      setIsOcrProcessing(false);
       setRecognitionStep('');
       event.target.value = '';
     }
@@ -277,6 +282,7 @@ export default function AddressForm({
 
   function submit(event) {
     event.preventDefault();
+    if (isBusy || isOcrProcessing) return;
     const validLines = addressLines.map((line) => line.trim()).filter(Boolean);
     if (!validLines.length) {
       setFormError('Добавьте хотя бы один адрес — каждый с новой строки.');
@@ -295,7 +301,14 @@ export default function AddressForm({
   }
 
   return (
-    <form className="route-form panel" onSubmit={submit}>
+    <form className="route-form panel" onSubmit={submit} aria-busy={isOcrProcessing}>
+      {isOcrProcessing && (
+        <div className="ocr-loading-overlay" role="status" aria-live="polite">
+          <span className="ocr-spinner" aria-hidden="true" />
+          <strong>ИИ читает маршрутный лист... Пожалуйста, подождите</strong>
+          <span>{recognitionStep}</span>
+        </div>
+      )}
       <label className="field-label" htmlFor="city">Город поиска</label>
       <div className="city-field">
         <input
@@ -311,7 +324,7 @@ export default function AddressForm({
             setFormError('');
             onInputChange();
           }}
-          disabled={isBusy || recognizing}
+          disabled={isBusy || isOcrProcessing}
           aria-autocomplete="list"
           aria-expanded={citySuggestions.length > 0}
           aria-controls="city-suggestions"
@@ -360,7 +373,7 @@ export default function AddressForm({
               );
               if (index >= 0) onSelectHistory(index);
             }}
-            disabled={isBusy || recognizing}
+            disabled={isBusy || isOcrProcessing}
           >
             <option value="">Выберите сохранённый маршрут</option>
             {history.map((item, index) => (
@@ -374,7 +387,7 @@ export default function AddressForm({
               className="button button-secondary"
               type="button"
               onClick={() => onRecalculateHistory(selectedHistoryIndex)}
-              disabled={selectedHistoryIndex < 0 || isBusy || recognizing || buildCooldownSeconds > 0}
+              disabled={selectedHistoryIndex < 0 || isBusy || isOcrProcessing || buildCooldownSeconds > 0}
             >
               Пересчитать
             </button>
@@ -382,7 +395,7 @@ export default function AddressForm({
               className="button button-secondary"
               type="button"
               onClick={beginHistoryRename}
-              disabled={selectedHistoryIndex < 0 || isBusy || recognizing}
+              disabled={selectedHistoryIndex < 0 || isBusy || isOcrProcessing}
             >
               Переименовать
             </button>
@@ -437,7 +450,7 @@ export default function AddressForm({
           setFormError('');
           onInputChange();
         }}
-        disabled={isBusy || recognizing}
+        disabled={isBusy || isOcrProcessing}
         aria-describedby={errorLine !== null ? 'address-error' : undefined}
       />
       <input
@@ -447,17 +460,17 @@ export default function AddressForm({
         type="file"
         accept="image/*"
         onChange={handleImageUpload}
-        disabled={isBusy || recognizing}
+        disabled={isBusy || isOcrProcessing}
       />
       <button
         className="button button-secondary upload-button"
         type="button"
         onClick={() => fileInputRef.current?.click()}
-        disabled={isBusy || recognizing}
+        disabled={isBusy || isOcrProcessing}
       >
-        {recognizing ? 'Нейросеть читает фото...' : 'Загрузить фото'}
+        {isOcrProcessing ? 'Нейросеть читает фото...' : 'Загрузить фото'}
       </button>
-      {recognizing && <p className="field-hint" aria-live="polite">{recognitionStep}</p>}
+      {isOcrProcessing && <p className="field-hint" aria-live="polite">{recognitionStep}</p>}
       {errorLine !== null && (
         <p className="inline-error" id="address-error">
           Строка {errorLine + 1}: {addressLines[errorLine]?.trim() || 'адрес'} — проверьте написание.
@@ -475,9 +488,9 @@ export default function AddressForm({
             setFormError('');
             onInputChange();
           }}
-          disabled={isBusy || recognizing}
+          disabled={isBusy || isOcrProcessing}
         />
-        <button className="button button-secondary location-button" type="button" onClick={onGeolocate} disabled={isBusy || recognizing || geolocating || geolocationCooldownSeconds > 0}>
+        <button className="button button-secondary location-button" type="button" onClick={onGeolocate} disabled={isBusy || isOcrProcessing || geolocating || geolocationCooldownSeconds > 0}>
           <span aria-hidden="true">⌖</span> {geolocating ? 'Определяем…' : geolocationCooldownSeconds > 0 ? `Подождите ${geolocationCooldownSeconds} с` : 'Определить геолокацию'}
         </button>
       </div>
@@ -493,7 +506,7 @@ export default function AddressForm({
           setFormError('');
           onInputChange();
         }}
-        disabled={isBusy || recognizing}
+        disabled={isBusy || isOcrProcessing}
       />
       <fieldset className="route-mode">
         <legend>Тип маршрута</legend>
@@ -504,7 +517,7 @@ export default function AddressForm({
             value="fastest"
             checked={mode === 'fastest'}
             onChange={() => onModeChange('fastest')}
-            disabled={isBusy || recognizing}
+            disabled={isBusy || isOcrProcessing}
           />
           Самый быстрый (с пробками)
         </label>
@@ -515,11 +528,19 @@ export default function AddressForm({
             value="shortest"
             checked={mode === 'shortest'}
             onChange={() => onModeChange('shortest')}
-            disabled={isBusy || recognizing}
+            disabled={isBusy || isOcrProcessing}
           />
           Самый короткий (по км)
         </label>
       </fieldset>
+      <button
+        className="button button-secondary clear-form-button"
+        type="button"
+        onClick={onClearForm}
+        disabled={isBusy || isOcrProcessing}
+      >
+        Очистить форму
+      </button>
       {formError && <p className="inline-error">{formError}</p>}
 
       {review && (
@@ -541,7 +562,7 @@ export default function AddressForm({
             className="button button-primary review-button"
             type="button"
             onClick={onConfirmReview}
-            disabled={isBusy || recognizing || buildCooldownSeconds > 0 || review.some((item) => item.candidates && !item.selectedId)}
+            disabled={isBusy || isOcrProcessing || buildCooldownSeconds > 0 || review.some((item) => item.candidates && !item.selectedId)}
           >
             {isBusy ? 'Прокладываем маршрут…' : buildCooldownSeconds > 0 ? buildCooldownMessage : 'Подтвердить адреса и построить маршрут'}
           </button>
@@ -549,7 +570,7 @@ export default function AddressForm({
       )}
 
       {!review && (
-        <button className="button button-primary build-button" type="submit" disabled={isBusy || recognizing || buildCooldownSeconds > 0}>
+        <button className="button button-primary build-button" type="submit" disabled={isBusy || isOcrProcessing || buildCooldownSeconds > 0}>
           {isBusy ? 'Прокладываем маршрут…' : buildCooldownSeconds > 0 ? buildCooldownMessage : 'Построить маршрут'} <span aria-hidden="true">→</span>
         </button>
       )}

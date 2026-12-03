@@ -164,6 +164,35 @@ function hasAddressContext(item, context) {
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapedContext}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(address);
 }
 
+function getAddressKeywords(address) {
+  const streetMatch = address.match(
+    /(?:^|[\s,])(?:ул(?:ица)?|проспект|пр-т|пр-кт|шоссе|наб(?:ережная)?|пер(?:еулок)?|пл(?:ощадь)?|б-р|бул(?:ьвар)?|линия)\.?\s+(.+)/iu,
+  );
+  if (!streetMatch) return [];
+
+  const streetName = streetMatch[1]
+    .split(/[;,]/)[0]
+    .replace(/\s+(?:д(?:ом)?|кор(?:пус)?|лит(?:ера)?|строен(?:ие)?)\.?\s+.*$/iu, '')
+    .trim();
+  return streetName
+    .toLocaleLowerCase('ru-RU')
+    .replace(/ё/g, 'е')
+    .match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) || [];
+}
+
+function hasAddressKeywords(item, keywords) {
+  if (!keywords.length) return true;
+  const resultAddress = [
+    item?.full_address_name,
+    item?.full_name,
+    item?.address_name,
+    item?.name,
+    ...(Array.isArray(item?.address) ? item.address.map((part) => part?.name || part?.value || '') : []),
+  ].filter(Boolean).join(' ').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+  const resultWords = new Set(resultAddress.match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) || []);
+  return keywords.every((keyword) => resultWords.has(keyword));
+}
+
 export async function geocodeAddress(address, city = '', citySelection = null) {
   const url = new URL(GEOCODER_URL);
   url.searchParams.set('q', city.trim() ? `${city.trim()}, ${address}` : address);
@@ -187,10 +216,21 @@ export async function geocodeAddress(address, city = '', citySelection = null) {
   }
 
   const context = getAddressContext(address, city);
-  const exact = items.find((item) => isExactResult(item) && hasAddressContext(item, context));
+  const keywords = getAddressKeywords(address);
+  const exactItems = items.filter(isExactResult);
+  const exact = exactItems.find((item) => {
+    const resultAddress = item.full_name || item.full_address_name || item.address_name;
+    if (import.meta.env?.DEV) {
+      console.log('Запрос:', address, '-> Ответ 2ГИС:', resultAddress);
+    }
+    return hasAddressContext(item, context) && hasAddressKeywords(item, keywords);
+  });
   if (exact) {
     const candidate = candidateFromItem(exact);
     return { ...candidate, exact: true };
+  }
+  if (exactItems.length) {
+    return { exact: false, candidates };
   }
 
   return { exact: false, candidates };

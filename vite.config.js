@@ -10,6 +10,7 @@ export default defineConfig({
       '/api/ollama': {
         target: 'http://127.0.0.1:11434',
         changeOrigin: true,
+        secure: false,
         rewrite: (path) => path.replace(/^\/api\/ollama/, ''),
         timeout: 120000,
         proxyTimeout: 120000,
